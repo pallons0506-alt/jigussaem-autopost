@@ -1,0 +1,51 @@
+name: 인스타 캐러셀 자동 게시
+
+on:
+  schedule:
+    - cron: "47 9 * * 1-6"
+  workflow_dispatch:
+    inputs:
+      post_date:
+        description: "게시할 날짜 폴더 (예: 2026-12-21). 비우면 오늘"
+        required: false
+      dry_run:
+        description: "테스트만 하기 (실제 게시 안 함)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: instagram-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests
+
+      - name: 캐러셀 게시
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          GRAPH_HOST: ${{ vars.GRAPH_HOST }}
+          GRAPH_VERSION: ${{ vars.GRAPH_VERSION }}
+          IMAGE_HOST: ${{ vars.IMAGE_HOST }}
+          POST_DATE: ${{ inputs.post_date }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+        run: python scripts/publish.py
+
+      - name: 게시 기록 저장
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add posts
+          git diff --cached --quiet || (git commit -m "게시 완료 $(TZ=Asia/Seoul date +%F)" && git push)
