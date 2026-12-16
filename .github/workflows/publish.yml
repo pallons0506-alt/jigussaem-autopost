@@ -2,7 +2,7 @@ name: 인스타 캐러셀 자동 게시
 
 on:
   schedule:
-    - cron: "53 5 * * 1-6"
+    - cron: "47 22 * * 0-5"
   workflow_dispatch:
 
 permissions:
