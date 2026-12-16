@@ -2,16 +2,8 @@ name: 인스타 캐러셀 자동 게시
 
 on:
   schedule:
-    - cron: "47 9 * * 1-6"
+    - cron: "53 5 * * 1-6"
   workflow_dispatch:
-    inputs:
-      post_date:
-        description: "게시할 날짜 폴더 (예: 2026-12-21). 비우면 오늘"
-        required: false
-      dry_run:
-        description: "테스트만 하기 (실제 게시 안 함)"
-        type: boolean
-        default: true
 
 permissions:
   contents: write
@@ -32,15 +24,30 @@ jobs:
 
       - run: pip install requests
 
+      - name: 올릴 게시물 고르기
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          d=$(TZ=Asia/Seoul date +%F)
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            d=""
+            for f in $(ls -d posts/*/ 2>/dev/null | sort); do
+              if [ ! -f "${f}posted.json" ]; then d=$(basename "$f"); break; fi
+            done
+          fi
+          echo "올릴 폴더: $d"
+          echo "date=$d" >> "$GITHUB_OUTPUT"
+
       - name: 캐러셀 게시
+        if: steps.pick.outputs.date != ''
         env:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           GRAPH_HOST: ${{ vars.GRAPH_HOST }}
           GRAPH_VERSION: ${{ vars.GRAPH_VERSION }}
           IMAGE_HOST: ${{ vars.IMAGE_HOST }}
-          POST_DATE: ${{ inputs.post_date }}
-          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          POST_DATE: ${{ steps.pick.outputs.date }}
         run: python scripts/publish.py
 
       - name: 게시 기록 저장
