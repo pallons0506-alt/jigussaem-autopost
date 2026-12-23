@@ -5,6 +5,9 @@
   1) 오늘 날짜(한국 시간) 폴더 posts/YYYY-MM-DD/ 를 찾아요.
   2) 폴더 안의 JPG(파일 이름 순서)와 caption.txt 로 캐러셀을 만들어 게시해요.
   3) 게시가 끝나면 posted.json 을 남겨서 같은 게시물이 두 번 올라가지 않게 해요.
+  4) 폴더에 reel.mp4 가 있으면 캐러셀 다음에 릴스도 올려요.
+     reel_caption.txt 를 캡션으로, reel_cover.jpg 를 썸네일로 쓰고
+     끝나면 reel_posted.json 을 남겨요. (캐러셀과 따로 기록돼서 한쪽이 실패해도 다른 쪽은 다시 안 올라가요)
 
 필요한 값 (GitHub 저장소 Settings > Secrets and variables > Actions)
   IG_ACCESS_TOKEN : 인스타그램 액세스 토큰  (절대 파일에 적지 마세요)
@@ -59,22 +62,28 @@ def wait_until_ready(container_id, tries=36, delay=5):
         if status == "FINISHED":
             return
         if status in ("ERROR", "EXPIRED"):
-            raise SystemExit(f"컨테이너 {container_id} 처리 실패: {status}")
+            detail = call("GET", container_id, fields="status").get("status", "")
+            raise SystemExit(f"컨테이너 {container_id} 처리 실패: {status} {detail}")
         time.sleep(delay)
     raise SystemExit(f"컨테이너 {container_id} 처리 시간이 너무 오래 걸려요")
 
 
-def main():
-    folder = pathlib.Path("posts") / POST_DATE
-    if not folder.is_dir():
-        print(f"{POST_DATE} 에 올릴 게시물이 없어요. 종료할게요.")
-        return
-    if (folder / "posted.json").exists():
-        print(f"{POST_DATE} 게시물은 이미 올라갔어요.")
-        return
+def record(path, media_id):
+    path.write_text(json.dumps({
+        "media_id": media_id,
+        "posted_at": datetime.datetime.now(KST).isoformat(timespec="seconds"),
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    images = sorted(p for p in folder.iterdir() if p.suffix.lower() in (".jpg", ".jpeg"))
+
+def post_carousel(folder):
+    if (folder / "posted.json").exists():
+        print(f"{POST_DATE} 캐러셀은 이미 올라갔어요.")
+        return
+    images = sorted(p for p in folder.iterdir() if p.suffix.lower() in (".jpg", ".jpeg") and p.name.startswith("jigussaem_"))
     caption_file = folder / "caption.txt"
+    if not images:
+        print(f"{POST_DATE} 캐러셀 이미지가 없어요. 건너뛸게요.")
+        return
     if not 2 <= len(images) <= 10:
         raise SystemExit(f"JPG가 2~10장 필요해요 (지금 {len(images)}장)")
     if not caption_file.exists():
@@ -82,11 +91,11 @@ def main():
     caption = caption_file.read_text(encoding="utf-8").strip()
 
     urls = [image_url(p) for p in images]
-    print(f"{POST_DATE} 게시 준비: {len(urls)}장")
+    print(f"{POST_DATE} 캐러셀 준비: {len(urls)}장")
     for u in urls:
         print("  ", u)
     if DRY_RUN:
-        print("DRY_RUN 이라 실제 게시는 하지 않았어요.")
+        print("DRY_RUN 이라 캐러셀은 실제 게시하지 않았어요.")
         return
 
     ig_user = os.environ["IG_USER_ID"]
@@ -102,12 +111,47 @@ def main():
                     children=",".join(children), caption=caption)
     wait_until_ready(carousel["id"])
     published = call("POST", f"{ig_user}/media_publish", creation_id=carousel["id"])
+    record(folder / "posted.json", published["id"])
+    print(f"캐러셀 게시 완료! 미디어 ID: {published['id']}")
 
-    (folder / "posted.json").write_text(json.dumps({
-        "media_id": published["id"],
-        "posted_at": datetime.datetime.now(KST).isoformat(timespec="seconds"),
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"게시 완료! 미디어 ID: {published['id']}")
+
+def post_reel(folder):
+    video = folder / "reel.mp4"
+    if not video.exists():
+        return
+    if (folder / "reel_posted.json").exists():
+        print(f"{POST_DATE} 릴스는 이미 올라갔어요.")
+        return
+    caption_file = folder / "reel_caption.txt"
+    if not caption_file.exists():
+        raise SystemExit("reel_caption.txt 가 없어요")
+    caption = caption_file.read_text(encoding="utf-8").strip()
+    params = {"media_type": "REELS", "video_url": image_url(video), "caption": caption, "share_to_feed": "true"}
+    cover = folder / "reel_cover.jpg"
+    if cover.exists():
+        params["cover_url"] = image_url(cover)
+    print(f"{POST_DATE} 릴스 준비:")
+    print("   영상", params["video_url"])
+    print("   썸네일", params.get("cover_url", "(없음, 첫 화면 사용)"))
+    if DRY_RUN:
+        print("DRY_RUN 이라 릴스는 실제 게시하지 않았어요.")
+        return
+
+    ig_user = os.environ["IG_USER_ID"]
+    container = call("POST", f"{ig_user}/media", **params)
+    wait_until_ready(container["id"], tries=60, delay=10)   # 영상은 처리 시간이 길어서 최대 10분 기다려요
+    published = call("POST", f"{ig_user}/media_publish", creation_id=container["id"])
+    record(folder / "reel_posted.json", published["id"])
+    print(f"릴스 게시 완료! 미디어 ID: {published['id']}")
+
+
+def main():
+    folder = pathlib.Path("posts") / POST_DATE
+    if not folder.is_dir():
+        print(f"{POST_DATE} 에 올릴 게시물이 없어요. 종료할게요.")
+        return
+    post_carousel(folder)
+    post_reel(folder)
 
 
 if __name__ == "__main__":
